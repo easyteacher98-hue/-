@@ -1157,7 +1157,12 @@
       if (!st.game || st.game.status !== 'playing') return;
       const result = localApply(meta.id, st.game, 'me', action, payload);
       if (!result || !result.ok) {
-        BG.ui.toast((st.game.reasonText && st.game.reasonText(result && result.reason)) || '지금은 할 수 없어요.', 'error');
+        if (result && result.reason === 'wrong_start' && result.required) {
+          const label = st.game.requiredLabel ? st.game.requiredLabel() : result.required;
+          BG.ui.toast('이어지는 글자는 ‘' + label + '’이에요. 이 글자로 시작하는 낱말로 다시 말해 주세요.', 'error');
+        } else {
+          BG.ui.toast((st.game.reasonText && st.game.reasonText(result && result.reason)) || '지금은 할 수 없어요.', 'error');
+        }
         return;
       }
       renderBotScreen(meta.id);

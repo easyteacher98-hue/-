@@ -183,6 +183,44 @@ test('끝말잇기: 대기방에서 두음법칙을 끄면 게임 화면에도 �
   }
 });
 
+test('끝말잇기: 연습 화면에서 앞 글자가 다르면 이어 글자를 알려 준다', async function () {
+  const env = await boot();
+  const dom = await openPage(env.base + '/?class=DEMO');
+  const window = dom.window;
+  try {
+    await waitFor(function () { return window.document.querySelector('.game-grid'); }, '게임 포털');
+    window.location.hash = '#/wordchain/bot';
+    await waitFor(function () { return window.document.body.dataset.screen === 'mg.wordchain.bot'; }, '끝말잇기 연습 화면');
+    click(window, '[data-action="mini.startBot"]');
+    await waitFor(function () { return window.document.getElementById('mg-wc-input'); }, '첫 낱말 입력칸');
+
+    const input = window.document.getElementById('mg-wc-input');
+    input.value = '사과';
+    click(window, '[data-action="mini.wcSay"]');
+
+    // 봇이 답하고 다시 내 차례가 오면, 앞 글자와 다른 낱말을 넣어 봅니다.
+    await waitFor(function () { return window.document.getElementById('mg-wc-input'); }, '내 차례 다시', 8000);
+    const game = window.BG.mini.state.bot.game;
+    const required = game.requiredSyllable();
+    assert.ok(required, '이어 글자가 있어야 함');
+    const wrong = ['가나다', '나무', '사과', '우유', '하나'].find(function (w) {
+      return !window.WordChain.sameSound(w.charAt(0), required);
+    }) || '가나다';
+    const input2 = window.document.getElementById('mg-wc-input');
+    input2.value = wrong;
+    click(window, '[data-action="mini.wcSay"]');
+    await waitFor(function () {
+      const toast = window.document.getElementById('toast');
+      return toast && !toast.hidden && /이어지는 글자는/.test(toast.textContent);
+    }, '이어 글자 안내', 4000);
+    assert.match(window.document.getElementById('toast').textContent, new RegExp(required));
+    assert.deepEqual(dom.__errors.map(String), []);
+  } finally {
+    window.close();
+    await env.hub.close();
+  }
+});
+
 test('끝말잇기: 봇 연습에서 낱말을 입력해 이어 말하고, 남은 시간·목숨이 보인다', async function () {
   const env = await boot();
   const dom = await openPage(env.base + '/?class=DEMO');
