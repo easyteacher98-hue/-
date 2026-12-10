@@ -1916,6 +1916,12 @@ function createHub(options) {
             room.options.seconds = seconds;
           }
         }
+        // 꼬리잡기 끝말잇기: 두음법칙 허용 여부 (기본 허용)
+        if (msg.allowDueum !== undefined) {
+          const on = !(msg.allowDueum === false || msg.allowDueum === 0 || msg.allowDueum === '0' || msg.allowDueum === 'false');
+          room.options = room.options || {};
+          room.options.allowDueum = on;
+        }
         broadcastRoom(room);
         return;
       }
@@ -1986,12 +1992,22 @@ function createHub(options) {
         }
         const result = room.gameModule.applyAction(room.game, seat.id, msg.action, msg.payload, Date.now());
         if (!result || !result.ok) {
-          return send(ws, {
+          // '앞 글자와 달라요' 같은 거절에는 화면이 바로 안내할 수 있게 필요한 값을 함께 보냅니다.
+          const extra = {};
+          if (result && result.required !== undefined) {
+            extra.required = result.required;
+            extra.allowDueum = result.allowDueum !== false;
+            const WC = require('./public/wordchain-engine.js');
+            extra.requiredLabel = WC.syllableLabel(result.required, extra.allowDueum);
+            extra.starts = WC.allowedStarts(result.required, extra.allowDueum);
+          }
+          if (result && result.word !== undefined) extra.word = result.word;
+          return send(ws, Object.assign({
             t: 'action_result',
             ok: false,
             reason: result ? result.reason : 'unknown',
             message: room.gameModule.reasonText(result ? result.reason : 'unknown')
-          });
+          }, extra));
         }
         const last = room.game.log[room.game.log.length - 1];
         touch(room, last ? last.text : null);

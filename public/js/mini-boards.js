@@ -803,9 +803,13 @@
       wordchainUI.turnNo = state.turnNo;
     }
     const required = state.required;
+    const dueumOn = state.allowDueum !== false;
+    const label = state.requiredLabel || required;
+    const starts = (state.starts && state.starts.length ? state.starts : (required ? [required] : []));
+    const hasAlt = starts.some(function (s) { return s !== required; });
     const startPhrase = required === null
       ? '첫 낱말'
-      : '‘' + required + '’' + roJosa(required) + ' 시작하는 낱말';
+      : '‘' + label + '’' + roJosa(required) + ' 시작하는 낱말';
 
     let turnLine;
     if (state.status === 'finished') {
@@ -835,6 +839,7 @@
         '<p class="hint mg-wc-hint">' +
           (required === null ? '2글자 이상 진짜 우리말 낱말이면 무엇이든 좋아요.' :
             '이 글자로 이을 수 있는 낱말이 <b>' + (state.optionsCount || 0) + '개</b> 있어요.') +
+          (hasAlt ? ' 첫소리만 바뀐 ‘' + esc(starts.filter(function (s) { return s !== required; }).join(' · ')) + '’도 인정해요.' : '') +
           (state.optionsCount === 0 && required !== null ? ' (이어 말할 낱말이 없어 곧 마무리돼요)' : '') +
         '</p>'
       : '';
@@ -864,6 +869,9 @@
     return '<div class="mg-board mg-wordchain">' +
       '<div class="mg-turn-bar ' + (myTurn ? 'is-me' : '') + '">' +
         '<span class="mg-turn-text">' + turnLine + '</span>' +
+        '<span class="mg-wc-dueum' + (dueumOn ? ' is-on' : ' is-off') + '" title="' +
+          (dueumOn ? '받침은 그대로 두고 첫소리만 바꿔 이어도 돼요' : '앞 낱말의 끝 글자를 그대로 시작해야 해요') + '">' +
+          '두음법칙 ' + (dueumOn ? 'ON' : 'OFF') + '</span>' +
         '<span class="mg-round-chip">' + state.turnNo + '/' + state.maxTurns + ' 낱말</span>' +
       '</div>' +
       timer +
@@ -871,6 +879,9 @@
         '<div class="mg-wc-target' + (required === null ? ' is-free' : '') + '">' +
           '<span class="mg-wc-target-label">' + (required === null ? '첫 낱말' : '이 글자로 시작') + '</span>' +
           '<span class="mg-wc-target-char">' + (required === null ? '🐍' : esc(required)) + '</span>' +
+          (hasAlt
+            ? '<span class="mg-wc-target-alt">' + esc(starts.filter(function (s) { return s !== required; }).join(' · ')) + '도 좋아요</span>'
+            : '') +
         '</div>' +
         '<div class="mg-wc-last">' +
           (state.chain.length
@@ -883,7 +894,8 @@
       notice +
       '<ol class="mg-wc-chain">' + chain + '</ol>' +
       '<div class="mg-wc-players">' + players + '</div>' +
-      '<p class="hint mg-wc-foot">사전에 있는 우리말 낱말 ' + state.dictionaryCount + '개 · 2글자 이상 · 이미 나온 낱말은 안 돼요.</p>' +
+      '<p class="hint mg-wc-foot">사전에 있는 우리말 낱말 ' + state.dictionaryCount + '개 · 2글자 이상 · 이미 나온 낱말은 안 돼요 · ' +
+        (dueumOn ? '두음법칙 허용(력→역, 량→양, 란→난, 락→낙)' : '두음법칙 사용 안 함(끝 글자 그대로)') + '</p>' +
     '</div>';
   }
 

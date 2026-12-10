@@ -111,6 +111,7 @@ test('끝말잇기: 봇과 시작해 진짜 낱말을 잇고, 사전에 없는 �
     assert.equal(room.game.players.length, 2);
     assert.ok(room.game.deadline > room.game.serverNow, '제한 시간이 흐르고 있음');
     assert.ok(room.game.dictionaryCount > 2000);
+    assert.equal(room.game.allowDueum, true, '두음법칙은 기본으로 허용');
 
     // 첫 낱말: 사과 → 다음 글자 과
     joined.client.send({ t: 'action', action: 'say', payload: { text: '사과' } });
@@ -169,6 +170,99 @@ test('끝말잇기: 제한 시간을 넘기면 서버가 목숨을 줄이고 모
     const logText = after.room.game.log.map(function (row) { return row.text; }).join(' ');
     assert.match(logText, /시간 초과|목숨/);
     assert.equal(after.room.status, 'playing', '한 번은 아직 탈락 아님');
+
+    joined.client.close();
+  } finally {
+    await env.hub.close();
+  }
+});
+
+test('끝말잇기: 방장이 두음법칙을 끄면 서버의 게임도 끝 글자를 그대로 시작해야 한다', async function () {
+  const env = await boot();
+  try {
+    const cls = await newClass(env, '두음법칙 반');
+    const student = await connect(env.ws);
+    await student.next('welcome');
+    student.send({ t: 'join', gameId: 'wordchain', code: '1', classCode: cls.code, number: 6, studentName: '박하늘' });
+    await student.next('joined');
+
+    // 대기방에서 방장이 설정을 끕니다.
+    student.send({ t: 'option', allowDueum: false });
+    const off = await student.next(function (m) {
+      return m.t === 'room' && m.room.gameId === 'wordchain' && m.room.options && m.room.options.allowDueum === false;
+    }, 4000);
+    assert.equal(off.room.options.allowDueum, false);
+
+    student.send({ t: 'addBot' });
+    await student.next(gameRoom('wordchain', '1', 'waiting'));
+    student.send({ t: 'start' });
+    const playing = await student.next(gameRoom('wordchain', '1', 'playing'));
+    assert.equal(playing.room.game.allowDueum, false, '서버 게임에도 꺼진 채로 적용');
+
+    // 게임 중에는 설정을 바꿀 수 없습니다.
+    student.send({ t: 'option', allowDueum: true });
+    const blocked = await student.next('error', 4000);
+    assert.equal(blocked.code, 'playing');
+
+    // 첫 낱말을 내면 이어 글자가 바뀐 첫소리 없이 그대로 안내됩니다.
+    student.send({ t: 'action', action: 'say', payload: { text: '음악' } });
+    const after = await student.next(function (m) {
+      return m.t === 'room' && m.room.game && m.room.game.chain.length === 1 && m.room.game.chain[0].word === '음악';
+    }, 6000);
+    assert.equal(after.room.game.required, '악');
+    assert.equal(after.room.game.requiredLabel, '악');
+    assert.deepEqual(after.room.game.starts, ['악']);
+
+    // 내 차례가 돌아오면 다른 글자로 시작하는 낱말은 거절하고, 이어 글자를 함께 알려 줍니다.
+    const mine = await student.next(function (m) {
+      return m.t === 'room' && m.room.game && m.room.game.turnPlayerId === m.room.youId && m.room.game.chain.length >= 2;
+    }, 8000);
+    const required = mine.room.game.required;
+    const other = required === '가' ? '나' : '가';
+    student.send({ t: 'action', action: 'say', payload: { text: other + '나무' } });
+    const rejected = await student.next('action_result', 4000);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.reason, 'wrong_start');
+    assert.equal(rejected.required, required);
+    assert.equal(rejected.requiredLabel, required, '두음법칙을 껐으니 바뀐 첫소리 없음');
+    assert.deepEqual(rejected.starts, [required]);
+
+    student.close();
+  } finally {
+    await env.hub.close();
+  }
+});
+
+test('끝말잇기: 두음법칙이 켜져 있으면 거절 안내에 바뀐 첫소리까지 함께 온다', async function () {
+  const env = await boot();
+  try {
+    const cls = await newClass(env, '두음 안내 반');
+    const joined = await startWithBot(env, cls, 7);
+    const serverRoom = env.hub.getRoom('wordchain', '1', cls.code);
+    assert.ok(serverRoom && serverRoom.game);
+
+    // ‘력’으로 끝난 낱말이 이미 나온 상태로 만들고, 내 차례로 돌려 놓습니다.
+    const game = serverRoom.game;
+    game.chain.push({ word: '실력', playerId: 'x', name: '지난 사람', at: Date.now(), no: 1 });
+    game.turnNo = 1;
+    game.turn = game.players.findIndex(function (p) { return p.id === joined.room.youId; });
+    game.deadline = Date.now() + 20000;
+
+    joined.client.send({ t: 'action', action: 'say', payload: { text: '가나다' } });
+    const rejected = await joined.client.next('action_result', 4000);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.reason, 'wrong_start');
+    assert.equal(rejected.required, '력');
+    assert.equal(rejected.requiredLabel, '력(역)');
+    assert.equal(rejected.allowDueum, true);
+    assert.deepEqual(rejected.starts, ['력', '역']);
+
+    // 같은 차례에 ‘역사’처럼 첫소리만 바뀐 낱말은 통과합니다.
+    joined.client.send({ t: 'action', action: 'say', payload: { text: '역사' } });
+    const accepted = await joined.client.next(function (m) {
+      return m.t === 'room' && m.room.game && m.room.game.chain.length >= 2 && m.room.game.chain[1].word === '역사';
+    }, 6000);
+    assert.equal(accepted.room.game.required, '사');
 
     joined.client.close();
   } finally {

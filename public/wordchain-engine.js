@@ -4,7 +4,12 @@
  * - 서버에 정제된 우리말 명사 사전(약 3,000개)을 내장해, 사전에 없는 단어·1글자 단어·
  *   영문/숫자·이미 나온 단어는 받아 주지 않습니다.
  * - 다음 사람이 이어 말할 수 없는 '한방 단어'(예: 우라늄)는 미리 막습니다.
- * - 두음법칙(녀↔여, 리↔이, 라↔나)을 인정합니다.
+ * - 두음법칙을 표준 규칙대로 인정합니다. (받침이 있어도 그대로 둡니다)
+ *     ㄹ + ㅑ·ㅕ·ㅛ·ㅠ·ㅣ·ㅖ → ㅇ   (력→역, 량→양, 료→요, 류→유, 리→이, 례→예)
+ *     ㄹ + 그 밖의 모음      → ㄴ   (락→낙, 란→난, 로→노, 래→내, 뢰→뇌)
+ *     ㄴ + ㅑ·ㅕ·ㅛ·ㅠ·ㅣ     → ㅇ   (녀→여, 뇨→요, 뉴→유, 니→이)
+ *   중성(모음)과 종성(받침)은 그대로 두므로, '력'은 '역'과만, '락'은 '낙'과만 이어집니다.
+ *   방장이 대기방에서 두음법칙을 끌 수도 있습니다(기본: 허용).
  * - 한 사람당 목숨 3개, 차례 제한 시간(기본 20초)을 넘기면 목숨 1개를 잃습니다.
  *   마지막까지 살아남은 사람이 우승! (정해진 낱말 수를 채우면 많이 말한 사람이 우승)
  * - 서버(모둠 방)와 브라우저(AI 봇 연습)가 같은 규칙 코드를 사용합니다.
@@ -30,6 +35,10 @@
 
   const INITIALS = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
 
+  /* 중성 번호: ㅏ0 ㅐ1 ㅑ2 ㅒ3 ㅓ4 ㅔ5 ㅕ6 ㅖ7 ㅗ8 ㅘ9 ㅙ10 ㅚ11 ㅛ12 ㅜ13 ㅝ14 ㅞ15 ㅟ16 ㅠ17 ㅡ18 ㅢ19 ㅣ20 */
+  const VOWELS_I = [2, 6, 12, 17, 20];      // ㅑ ㅕ ㅛ ㅠ ㅣ
+  const RIEUL_TO_IEUNG = [2, 6, 12, 17, 20, 7]; // ㄹ + ㅑㅕㅛㅠㅣㅖ → ㅇ
+
   const REASON_TEXT = {
     not_playing: '게임이 진행 중이 아닙니다.',
     unknown_player: '플레이어를 찾을 수 없습니다.',
@@ -50,6 +59,8 @@
 
   const WORDS = (WORD_MOD && WORD_MOD.words ? WORD_MOD.words : []).slice();
   const WORD_SET = new Set(WORDS);
+  /** 사전에 실제로 첫 글자로 나오는 음절 (안내에 쓸 수 있는 첫소리만 고르려고) */
+  const FIRST_SYLLABLES = new Set(WORDS.map(function (word) { return word.charAt(0); }));
 
   /** 한글 음절을 초성·중성·종성으로 나눕니다. */
   function splitSyllable(ch) {
@@ -64,39 +75,106 @@
   }
 
   /**
-   * 두음법칙을 적용한 '첫소리 묶음' 열쇠.
-   * 첫소리 ㄴ·ㄹ·ㅇ 은 서로 바꿔 쓸 수 있으므로(녀↔여, 리↔이, 라↔나) 같은 묶음으로 봅니다.
+   * 표준 두음법칙: 첫소리만 바꾸고, 중성(모음)과 종성(받침)은 그대로 둡니다.
+   *   ㄹ + ㅑㅕㅛㅠㅣㅖ → ㅇ, ㄹ + 그 밖의 모음 → ㄴ, ㄴ + ㅑㅕㅛㅠㅣ → ㅇ
    */
-  function startKey(ch) {
+  function dueumInitial(initial, vowel) {
+    if (initial === 'ㄹ') return RIEUL_TO_IEUNG.indexOf(vowel) !== -1 ? 'ㅇ' : 'ㄴ';
+    if (initial === 'ㄴ' && VOWELS_I.indexOf(vowel) !== -1) return 'ㅇ';
+    return initial;
+  }
+
+  /** 그 글자의 첫소리 (두음법칙을 적용한 값 / allowDueum=false 이면 글자 그대로) */
+  function firstSound(ch, allowDueum) {
     const part = splitSyllable(ch);
     if (!part) return null;
-    const initial = (part.initial === 'ㄴ' || part.initial === 'ㄹ') ? 'ㅇ' : part.initial;
-    return initial + ':' + part.vowel + ':' + part.final;
+    return {
+      initial: allowDueum === false ? part.initial : dueumInitial(part.initial, part.vowel),
+      vowel: part.vowel,
+      final: part.final
+    };
+  }
+
+  /**
+   * '첫소리 묶음' 열쇠. 두음법칙을 켜면 력·역과 락·낙이 각각 같은 묶음이 되고,
+   * 끄면 글자 그대로 비교합니다.
+   */
+  function startKey(ch, allowDueum) {
+    const sound = firstSound(ch, allowDueum);
+    if (!sound) return null;
+    return sound.initial + ':' + sound.vowel + ':' + sound.final;
   }
 
   /** 두 글자가 두음법칙 안에서 같은 소리로 시작하는지 */
-  function sameSound(a, b) {
-    const ka = startKey(a);
-    const kb = startKey(b);
+  function sameSound(a, b, allowDueum) {
+    const ka = startKey(a, allowDueum);
+    const kb = startKey(b, allowDueum);
     if (ka === null || kb === null) return String(a) === String(b);
     return ka === kb;
   }
 
-  /** 첫 글자(두음 묶음)별 낱말 목록 */
-  const INDEX = new Map();
-  WORDS.forEach(function (word) {
-    const key = startKey(word.charAt(0));
-    if (!key) return;
-    if (!INDEX.has(key)) INDEX.set(key, []);
-    INDEX.get(key).push(word);
-  });
-  // 짧고 쉬운 낱말부터 보여 주기 위해 길이 순으로 정렬합니다.
-  INDEX.forEach(function (list) {
-    list.sort(function (a, b) {
-      if (a.length !== b.length) return a.length - b.length;
-      return a.localeCompare(b, 'ko');
+  /** 초성·중성·종성 번호로 한글 음절 한 글자를 만듭니다. */
+  function syllableOf(initial, vowel, final) {
+    const i = INITIALS.indexOf(initial);
+    if (i < 0) return null;
+    return String.fromCharCode(0xac00 + i * 588 + vowel * 28 + final);
+  }
+
+  /**
+   * 이 글자로 시작한다고 인정되는 첫 글자들. (예: 력 → 력·역, 낙 → 낙·락, 여 → 여·녀·려)
+   * 두음법칙을 끄면 자기 자신 하나뿐입니다.
+   */
+  function allowedStarts(ch, allowDueum) {
+    const part = splitSyllable(ch);
+    if (!part) return [];
+    if (allowDueum === false) return [ch];
+    const key = firstSound(ch, allowDueum);
+    let initials;
+    if (key.initial === 'ㅇ') {
+      initials = ['ㅇ'];
+      if (VOWELS_I.indexOf(part.vowel) !== -1) initials.push('ㄴ');
+      if (RIEUL_TO_IEUNG.indexOf(part.vowel) !== -1) initials.push('ㄹ');
+    } else if (key.initial === 'ㄴ') {
+      initials = ['ㄴ', 'ㄹ'];
+    } else {
+      initials = [key.initial];
+    }
+    const list = [ch];
+    initials.forEach(function (initial) {
+      const s = syllableOf(initial, part.vowel, part.final);
+      // 사전에 그 글자로 시작하는 낱말이 있을 때만 ‘이렇게도’ 안내합니다.
+      if (s && s !== ch && list.indexOf(s) === -1 && FIRST_SYLLABLES.has(s)) list.push(s);
     });
-  });
+    return list;
+  }
+
+  /** 화면에 보여 줄 이름. (예: 력(역), 낙(락), 여(녀·려)) */
+  function syllableLabel(ch, allowDueum) {
+    const others = allowedStarts(ch, allowDueum).filter(function (s) { return s !== ch; });
+    return others.length ? ch + '(' + others.join('·') + ')' : String(ch);
+  }
+
+  /** 첫 글자(두음 묶음)별 낱말 목록 – 두음법칙 켠 것과 끈 것 두 벌 */
+  function buildIndex(allowDueum) {
+    const index = new Map();
+    WORDS.forEach(function (word) {
+      const key = startKey(word.charAt(0), allowDueum);
+      if (!key) return;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(word);
+    });
+    // 짧고 쉬운 낱말부터 보여 주기 위해 길이 순으로 정렬합니다.
+    index.forEach(function (list) {
+      list.sort(function (a, b) {
+        if (a.length !== b.length) return a.length - b.length;
+        return a.localeCompare(b, 'ko');
+      });
+    });
+    return index;
+  }
+
+  const INDEX_DUEUM = buildIndex(true);
+  const INDEX_EXACT = buildIndex(false);
 
   /** 받침에 따라 '로 / 으로' 를 고릅니다. (점→으로, 과→로) */
   function roJosa(ch) {
@@ -110,36 +188,43 @@
   }
 
   /** 이 글자로 시작하는 낱말 중 아직 쓰지 않은 것 (두음법칙 포함) */
-  function followers(syllable, used) {
-    const key = startKey(syllable);
+  function followers(syllable, used, allowDueum) {
+    const key = startKey(syllable, allowDueum);
     if (!key) return [];
-    const list = INDEX.get(key) || [];
+    const list = (allowDueum === false ? INDEX_EXACT : INDEX_DUEUM).get(key) || [];
     if (!used) return list.slice();
     return list.filter(function (word) { return !used.has(word); });
   }
 
   /** 이 낱말을 내면 다음 사람이 이어 말할 낱말이 남는가? (한방 단어 막기) */
-  function leavesFollowUp(word, used) {
-    const pool = followers(lastSyllable(word), used);
+  function leavesFollowUp(word, used, allowDueum) {
+    const pool = followers(lastSyllable(word), used, allowDueum);
     return pool.length > 0;
   }
 
   /** 지금 낼 수 있는 낱말인가? (사전에 있고, 아직 안 나왔고, 다음 사람이 이어 말할 수 있고) */
-  function isPlayable(word, used) {
+  function isPlayable(word, used, allowDueum) {
     if (!WORD_SET.has(word)) return false;
     if (used && used.has(word)) return false;
     const nextUsed = used ? new Set(used) : new Set();
     nextUsed.add(word);
-    return leavesFollowUp(word, nextUsed);
+    return leavesFollowUp(word, nextUsed, allowDueum);
   }
 
   /** 이 글자로 시작해 지금 낼 수 있는 낱말 수 (화면 안내용) */
-  function playableCount(syllable, used) {
-    return followers(syllable, used).filter(function (word) {
+  function playableCount(syllable, used, allowDueum) {
+    return followers(syllable, used, allowDueum).filter(function (word) {
       const nextUsed = used ? new Set(used) : new Set();
       nextUsed.add(word);
-      return leavesFollowUp(word, nextUsed);
+      return leavesFollowUp(word, nextUsed, allowDueum);
     }).length;
+  }
+
+  /** 설정값(불리언·숫자·문자열)을 켜고/끄기로 바꿉니다. */
+  function toBool(value, fallback) {
+    if (value === undefined || value === null || value === '') return fallback;
+    if (typeof value === 'string') return !(value === 'false' || value === '0' || value === 'off' || value === 'no');
+    return !!value;
   }
 
   /* ---------------- 게임 ---------------- */
@@ -149,6 +234,7 @@
     const extra = opts.options || {};
     const seconds = Number(extra.seconds || opts.seconds);
     this.turnSeconds = TURN_CHOICES.indexOf(seconds) !== -1 ? seconds : TURN_SECONDS;
+    this.allowDueum = toBool(extra.allowDueum !== undefined ? extra.allowDueum : opts.allowDueum, true);
     this.maxTurns = Math.max(6, Number(extra.maxTurns || opts.maxTurns) || MAX_TURNS);
     this.players = (players || []).slice(0, MAX_PLAYERS).map(function (p, i) {
       return {
@@ -175,6 +261,9 @@
     this.log = [];
     this.pushLog('🐍 꼬리잡기 끝말잇기를 시작합니다. 첫 낱말은 자유롭게! (2글자 이상)');
     this.pushLog('차례마다 ' + this.turnSeconds + '초 안에 이어 말하세요. 목숨은 ' + LIVES + '개!');
+    this.pushLog(this.allowDueum
+      ? '두음법칙 인정: 받침은 그대로 두고 첫소리만 바꿔 이어도 돼요. (력→역, 량→양, 란→난, 락→낙)'
+      : '두음법칙 사용 안 함: 앞 낱말의 끝 글자를 그대로 시작해야 해요.');
   }
 
   Game.prototype.pushLog = function (text) {
@@ -194,6 +283,18 @@
   Game.prototype.requiredSyllable = function () {
     if (!this.chain.length) return null;
     return lastSyllable(this.chain[this.chain.length - 1].word);
+  };
+
+  /** 지금 이을 수 있는 첫 글자들. (예: ‘력’이면 력·역) */
+  Game.prototype.requiredStarts = function () {
+    const required = this.requiredSyllable();
+    return required === null ? [] : allowedStarts(required, this.allowDueum);
+  };
+
+  /** 화면에 보여 줄 ‘이어지는 글자’ 이름. (예: 력(역)) */
+  Game.prototype.requiredLabel = function () {
+    const required = this.requiredSyllable();
+    return required === null ? null : syllableLabel(required, this.allowDueum);
   };
 
   Game.prototype.activePlayers = function () {
@@ -263,7 +364,7 @@
     const current = this.currentPlayer();
     if (!current) return false;
     const required = this.requiredSyllable();
-    const count = required === null ? 1 : playableCount(required, this.used);
+    const count = required === null ? 1 : playableCount(required, this.used, this.allowDueum);
     if (count === 0) {
       const ranking = this.ranking();
       this.pushLog('🏁 이어 말할 낱말이 더 없습니다. 지금까지 많이 말한 사람이 우승!');
@@ -293,12 +394,18 @@
     if (text.length < 2) return { ok: false, reason: 'too_short' };
     if (text.length > 10) return { ok: false, reason: 'too_long' };
     const required = this.requiredSyllable();
-    if (required !== null && !sameSound(text.charAt(0), required)) {
-      return { ok: false, reason: 'wrong_start', required: required };
+    if (required !== null && !sameSound(text.charAt(0), required, this.allowDueum)) {
+      return {
+        ok: false,
+        reason: 'wrong_start',
+        required: required,
+        allowDueum: this.allowDueum,
+        starts: allowedStarts(required, this.allowDueum)
+      };
     }
     if (!WORD_SET.has(text)) return { ok: false, reason: 'not_in_dictionary' };
     if (this.used.has(text)) return { ok: false, reason: 'duplicate' };
-    if (!leavesFollowUp(text, new Set(this.used).add(text))) {
+    if (!leavesFollowUp(text, new Set(this.used).add(text), this.allowDueum)) {
       return { ok: false, reason: 'last_word', word: text };
     }
 
@@ -308,15 +415,23 @@
     player.score += 1;
     this.turnNo += 1;
     const nextRequired = lastSyllable(text);
-    this.pushLog(player.name + '님: “' + text + '” → 다음 글자 “' + nextRequired + '”');
+    const nextLabel = syllableLabel(nextRequired, this.allowDueum);
+    this.pushLog(player.name + '님: “' + text + '” → 다음 글자 “' + nextLabel + '”');
 
     this.nextTurn();
     const ended = this.checkEnd() || this.checkStuck();
     if (!ended) {
       const next = this.currentPlayer();
-      if (next) this.pushLog(next.name + '님 차례입니다. (“' + nextRequired + '”' + roJosa(nextRequired) + ' 시작하는 낱말)');
+      if (next) this.pushLog(next.name + '님 차례입니다. (“' + nextLabel + '”' + roJosa(nextRequired) + ' 시작하는 낱말)');
     }
-    return { ok: true, word: text, next: nextRequired, finished: this.status === 'finished' };
+    return {
+      ok: true,
+      word: text,
+      next: nextRequired,
+      nextLabel: nextLabel,
+      starts: allowedStarts(nextRequired, this.allowDueum),
+      finished: this.status === 'finished'
+    };
   };
 
   /** 차례를 포기합니다. (시간 초과와 같은 벌: 목숨 1개) */
@@ -409,7 +524,10 @@
       youTurn: !!(this.status === 'playing' && current && viewerId && current.id === viewerId),
       youEliminated: me ? me.eliminated : false,
       required: required,
-      optionsCount: required === null ? null : playableCount(required, this.used),
+      requiredLabel: required === null ? null : syllableLabel(required, this.allowDueum),
+      starts: required === null ? [] : allowedStarts(required, this.allowDueum),
+      allowDueum: this.allowDueum,
+      optionsCount: required === null ? null : playableCount(required, this.used, this.allowDueum),
       chain: this.chain.slice(-24),
       chainCount: this.chain.length,
       turnNo: this.turnNo,
@@ -442,9 +560,10 @@
 
   function botWord(game) {
     const required = game.requiredSyllable();
+    const dueum = game.allowDueum !== false;
     const pool = required === null
-      ? WORDS.filter(function (word) { return isPlayable(word, game.used); })
-      : followers(required, game.used).filter(function (word) { return isPlayable(word, game.used); });
+      ? WORDS.filter(function (word) { return isPlayable(word, game.used, dueum); })
+      : followers(required, game.used, dueum).filter(function (word) { return isPlayable(word, game.used, dueum); });
     if (!pool.length) return null;
     // 쉬운(짧은) 낱말을 먼저 고르되, 가끔은 다양한 낱말을 고릅니다.
     pool.sort(function (a, b) {
@@ -486,8 +605,12 @@
     WORDS: WORDS,
     WORD_COUNT: WORD_SET.size,
     splitSyllable: splitSyllable,
+    dueumInitial: dueumInitial,
+    firstSound: firstSound,
     startKey: startKey,
     sameSound: sameSound,
+    allowedStarts: allowedStarts,
+    syllableLabel: syllableLabel,
     roJosa: roJosa,
     followers: followers,
     leavesFollowUp: leavesFollowUp,

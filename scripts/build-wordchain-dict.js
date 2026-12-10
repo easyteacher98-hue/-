@@ -31,11 +31,19 @@ function splitSyllable(ch) {
   };
 }
 
-/* 두음법칙: 첫소리 ㄴ·ㄹ·ㅇ 은 같은 글자로 봅니다. (녀↔여, 리↔이, 라↔나) */
+/*
+ * 두음법칙: 첫소리만 바꾸고 중성·종성은 그대로 둡니다.
+ *   ㄹ + ㅑㅕㅛㅠㅣㅖ → ㅇ (력→역, 량→양, 리→이), ㄹ + 그 밖의 모음 → ㄴ (락→낙, 란→난, 로→노)
+ *   ㄴ + ㅑㅕㅛㅠㅣ → ㅇ (녀→여, 니→이)
+ */
+const VOWELS_I = [2, 6, 12, 17, 20];
+const RIEUL_TO_IEUNG = [2, 6, 12, 17, 20, 7];
 function startKey(ch) {
   const part = splitSyllable(ch);
   if (!part) return null;
-  const initial = (part.initial === 'ㄴ' || part.initial === 'ㄹ') ? 'ㅇ' : part.initial;
+  let initial = part.initial;
+  if (initial === 'ㄹ') initial = RIEUL_TO_IEUNG.indexOf(part.vowel) !== -1 ? 'ㅇ' : 'ㄴ';
+  else if (initial === 'ㄴ' && VOWELS_I.indexOf(part.vowel) !== -1) initial = 'ㅇ';
   return initial + ':' + part.vowel + ':' + part.final;
 }
 

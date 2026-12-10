@@ -197,7 +197,8 @@
       rules: [
         '앞사람이 말한 낱말의 마지막 글자로 시작하는 낱말을 이어 말합니다. (예: 사과 → 과자 → 자전거)',
         '진짜 우리말 낱말(사전에 있는 명사)만 쓸 수 있어요. 1글자·영문·숫자·이상한 신조어는 안 됩니다.',
-        '두음법칙을 인정합니다. (녀↔여, 리↔이, 라↔나 — 예: “원리” 다음에 “이야기”)',
+        '두음법칙을 인정합니다. 받침은 그대로 두고 첫소리만 바꿔 이어도 돼요. (력→역, 량→양, 란→난, 락→낙, 례→예 — 예: “실력” 다음에 “역사”)',
+        '방장이 대기방에서 두음법칙을 끌 수 있어요. (기본: 허용)',
         '이미 나온 낱말은 다시 쓸 수 없어요.',
         '다음 사람이 이어 말할 수 없는 낱말(한방 단어, 예: 우라늄)은 낼 수 없어요.',
         '차례마다 제한 시간(기본 20초)이 있어요. 넘기면 목숨 1개를 잃습니다. 목숨은 3개!',
@@ -517,12 +518,21 @@
     }
     if (meta.id === 'wordchain') {
       const cur = Number((room.options && room.options.seconds) || 20);
-      if (!isHost) return '<p class="hint">차례 제한 시간: <b>' + cur + '초</b></p>';
+      const dueum = !(room.options && room.options.allowDueum === false);
+      if (!isHost) {
+        return '<p class="hint">차례 제한 시간: <b>' + cur + '초</b><br>' +
+          '두음법칙: <b>' + (dueum ? '허용' : '사용 안 함') + '</b></p>';
+      }
       return '<label class="field">차례 제한 시간' +
         '<select class="input" data-action="mini.option" data-game="wordchain" data-name="seconds">' +
           [15, 20, 30].map(function (n) {
             return '<option value="' + n + '"' + (n === cur ? ' selected' : '') + '>' + n + '초' + (n === 20 ? ' (기본)' : '') + '</option>';
           }).join('') +
+        '</select></label>' +
+        '<label class="field">두음법칙' +
+        '<select class="input" data-action="mini.option" data-game="wordchain" data-name="allowDueum">' +
+          '<option value="1"' + (dueum ? ' selected' : '') + '>허용 (기본 · 력→역, 락→낙)</option>' +
+          '<option value="0"' + (dueum ? '' : ' selected') + '>사용 안 함 (끝 글자 그대로)</option>' +
         '</select></label>';
     }
     return '';
@@ -1307,6 +1317,7 @@
     else if (name === 'pieces') BG.net.send({ t: 'option', pieces: Number(el.value) });
     else if (name === 'initialPoints') BG.net.send({ t: 'option', initialPoints: Number(el.value) });
     else if (name === 'seconds') BG.net.send({ t: 'option', seconds: Number(el.value) });
+    else if (name === 'allowDueum') BG.net.send({ t: 'option', allowDueum: String(el.value) !== '0' });
   };
 
   /** 교사 PIN 확인 → 성공하면 관전·방 초기화가 열립니다. */
@@ -1577,6 +1588,10 @@
 
   BG.net.on('action_result', function (msg) {
     if (!msg) return;
+    if (msg.ok === false && msg.reason === 'wrong_start' && msg.required) {
+      BG.ui.toast('이어지는 글자는 ‘' + (msg.requiredLabel || msg.required) + '’이에요. 이 글자로 시작하는 낱말로 다시 말해 주세요.', 'error');
+      return;
+    }
     if (msg.ok === false && msg.message) BG.ui.toast(msg.message, 'error');
     else if (msg.ok === true && msg.message) BG.ui.toast(msg.message, 'ok');
   });
